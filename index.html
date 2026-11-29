@@ -203,6 +203,11 @@ body.dk .btn.ghost{background:#ffffff0a}
 .comp{background:transparent}
 .lv{padding:2px 12px}
 @media (prefers-reduced-motion:reduce){.tab>.hero,.pbar i{animation:none}}
+.lnk{display:block;margin:6px auto 0;background:none;border:0;color:var(--g);font-weight:700;padding:8px;font-size:14.5px}
+.lnk:disabled{opacity:.5}
+.otp{font-size:28px;letter-spacing:10px;text-align:center!important;direction:ltr;font-weight:700}
+.pwm{height:6px;border-radius:4px;background:var(--line);margin-top:8px;overflow:hidden}
+.pwm i{display:block;height:100%;width:0;transition:width .2s,background .2s}
 </style>
 </head>
 <body>
@@ -214,17 +219,11 @@ body.dk .btn.ghost{background:#ffffff0a}
   <div class="brand"><div class="logo">🇩🇪</div><b>Sprechrunde</b><small>نتعلّم الألمانية معاً</small></div>
   <h1 id="aT"></h1>
   <div class="card">
-    <label>اسمك</label>
-    <input id="aName" maxlength="20" placeholder="مثال: سعد" autocomplete="username">
-    <div id="upOnly">
-      <label style="display:block;margin-top:12px">مستواك في الألمانية</label>
-      <select id="aLevel"><option>A2</option><option selected>B1</option><option>B2</option></select>
-    </div>
-    <label style="display:block;margin-top:12px">كلمة السر (6 أحرف على الأقل)</label>
-    <input id="aPass" type="password" dir="ltr" autocomplete="current-password">
+    <div id="aBody"></div>
     <button class="btn gold" id="aGo"></button>
     <button class="btn ghost" id="aSwitch"></button>
-    <div id="aMsg" style="margin-top:10px;font-weight:700"></div>
+    <button class="lnk" id="aLink"></button>
+    <div id="aMsg" style="margin-top:10px;font-weight:700;line-height:1.6"></div>
   </div>
 </div>
 
@@ -352,6 +351,16 @@ const TOPICS=[
 {de:"Medien und Nachrichten",ar:"الإعلام والأخبار",q:["Wie informierst du dich über aktuelle Ereignisse?","Wie erkennt man Falschmeldungen im Internet?","Haben Medien zu viel Einfluss auf die Meinung der Menschen?"]}
 ];
 const $=s=>document.querySelector(s);
+/* ====== الاتصال بالخادم (api.php) ====== */
+const API="api.php";
+let LOGGED=false;
+async function api(a,body){
+  let r,j=null;
+  try{r=await fetch(API+"?a="+a,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-Requested-With":"sg"},body:JSON.stringify(body||{})});j=await r.json();}catch(e){}
+  if(!j)throw {error:"net",msg:"تعذر الاتصال بالخادم. تأكد من الإنترنت."};
+  if(!j.ok)throw j;
+  return j;
+}
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 function ls(k,v){try{if(v===undefined)return localStorage.getItem(k);localStorage.setItem(k,v)}catch(e){return null}}
 function copyText(t,btn){
@@ -361,7 +370,10 @@ function copyText(t,btn){
 /* ---- البيانات: محفوظة داخل المتصفح فقط، بدون أي خادم ---- */
 function load(){try{const d=JSON.parse(ls("sg_db")||"null");if(d&&Array.isArray(d.members)){d.msgs=d.msgs||{};return d;}}catch(e){}return {members:[],me:null,msgs:{}};}
 let DB=load();
-function save(){try{DB.v=2;localStorage.setItem("sg_db",JSON.stringify(DB));}catch(e){if(!save.w){save.w=1;alert("تعذر حفظ بياناتك (المساحة ممتلئة أو التخزين محظور). انسخ نسخة احتياطية الآن.");}}}
+let _cp;
+async function pushNow(){try{if(!LOGGED||!DB.me)return;const me=DB.members.find(m=>m.id===DB.me);await api("save",{data:JSON.stringify(DB),ts:DB.ts||0,level:me?me.level:"B1"});}catch(e){}}
+function schedPush(){clearTimeout(_cp);_cp=setTimeout(pushNow,800);}
+function save(){try{DB.v=2;DB.ts=Date.now();localStorage.setItem("sg_db",JSON.stringify(DB));schedPush();}catch(e){if(!save.w){save.w=1;alert("تعذر حفظ بياناتك (المساحة ممتلئة أو التخزين محظور). انسخ نسخة احتياطية الآن.");}}}
 const b64e=t=>btoa(unescape(encodeURIComponent(t))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
 const b64d=t=>decodeURIComponent(escape(atob(t.replace(/-/g,"+").replace(/_/g,"/"))));
 
@@ -380,32 +392,120 @@ function pickPic(done){const f=document.createElement("input");f.type="file";f.a
   img.onerror=()=>alert("تعذر قراءة الصورة، جرّب صورة أخرى.");img.src=u;};f.click();}
 function cfg(){return {start:(DB.cfg&&DB.cfg.start)||START};}
 
+/* ---- مزامنة الحساب مع الخادم ---- */
+async function syncUser(){
+  const r=await api("me"),u=r.user,id="u"+u.id;
+  LOGGED=true;
+  let d=null;try{d=r.data?JSON.parse(r.data):null;}catch(e){}
+  const localOk=DB.me===id&&DB.members.some(m=>m.id===id);
+  if(d&&Array.isArray(d.members)&&d.members.some(m=>m.id===id)){
+    if(localOk&&(DB.ts||0)>(r.ts||0)){await pushNow();}
+    else{DB=d;DB.msgs=DB.msgs||{};DB.me=id;DB.ts=r.ts||0;localStorage.setItem("sg_db",JSON.stringify(DB));}
+    return;
+  }
+  const name=u.name,lv=["A2","B1","B2"].includes(u.level)?u.level:"B1";
+  if(!(DB.members&&DB.members.length))DB={members:[],me:null,msgs:{}};
+  DB.msgs=DB.msgs||{};
+  const ex=findName(name);
+  if(ex){ex.id=id;ex.level=lv;ex.ph="";}
+  else DB.members.push({id:id,name:name,level:lv,about:"",created_at:new Date().toISOString(),ph:""});
+  DB.me=id;DB.ts=Date.now();
+  localStorage.setItem("sg_db",JSON.stringify(DB));
+  await pushNow();
+}
+
+/* ---- شاشة إنشاء الحساب / الدخول (تحقق برمز من 6 أرقام) ---- */
 function showAuth(note){
   $("#auth").classList.remove("hide");
-  let up=!DB.members.some(m=>m.ph);
-  function draw(){
-    $("#aT").textContent=up?"إنشاء حساب جديد":"تسجيل الدخول";
-    $("#upOnly").classList.toggle("hide",!up);
-    $("#aGo").textContent=up?"إنشاء الحساب":"دخول";
-    $("#aSwitch").textContent=up?"لدي حساب؟ تسجيل الدخول":"ليس لدي حساب؟ إنشاء حساب جديد";
-    $("#aPass").autocomplete=up?"new-password":"current-password";
-  }
-  draw();$("#aMsg").textContent=note||"";
-  $("#aSwitch").onclick=()=>{up=!up;$("#aMsg").textContent="";draw();};
-  $("#aGo").onclick=()=>{
-    const pw=$("#aPass").value,name=$("#aName").value.trim().replace(/\s+/g," ");
-    if(!name||pw.length<4){$("#aMsg").textContent="اكتب اسمك وكلمة سر من 4 أحرف على الأقل.";return;}
-    const ex=findName(name);
-    if(up){
-      if(ex&&ex.ph){$("#aMsg").textContent="هذا الاسم مستعمل. اختر اسماً آخر أو اضغط «تسجيل الدخول».";return;}
-      if(ex){ex.ph=phash(ex.id,pw);ex.level=$("#aLevel").value;DB.me=ex.id;}
-      else{const id=uid(),m={id:id,name:name,level:$("#aLevel").value,about:"",created_at:new Date().toISOString(),ph:phash(id,pw)};DB.members.push(m);DB.me=m.id;}
+  const box=$("#aBody"),go=$("#aGo"),sw=$("#aSwitch"),lk=$("#aLink");
+  const msg=(t,ok)=>{const m=$("#aMsg");m.textContent=t||"";m.style.color=ok?"#008069":"#d7263d";};
+  const EM=/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+  const pwOk=p=>p.length>=8&&/\p{L}/u.test(p)&&/\d/.test(p);
+  const pwScore=p=>(p.length>=8)+(/[a-z]/.test(p)&&/[A-Z]/.test(p))+(/\d/.test(p))+(/[^A-Za-z0-9]/.test(p))+(p.length>=12);
+  const em=e=>(e&&e.msg)||"تعذر الاتصال بالخادم.";
+  const L='<label style="display:block;margin-top:12px">',
+    PW=(id,ac,lab)=>L+lab+'</label><input id="'+id+'" type="password" dir="ltr" autocomplete="'+ac+'">',
+    EMAIL=L+'الإيميل</label><input id="aEmail" type="email" dir="ltr" inputmode="email" autocomplete="email" autocapitalize="off">';
+  let mode="login",pend={email:"",type:"signup"},cool=0,ct=null,busy=false;
+  const val=id=>($(id)?$(id).value:"");
+  function strength(){const i=$("#pwB");if(!i)return;const p=val("#aPass"),sc=pwScore(p);i.style.width=(p?Math.max(1,sc)*20:0)+"%";i.style.background=sc<=2?"#d7263d":sc<=3?"#e6a700":"#00a884";}
+  function tick(){lk.disabled=cool>0;if(mode==="code")lk.textContent=cool>0?"إعادة إرسال الرمز بعد "+cool+" ث":"إعادة إرسال الرمز";}
+  function startCool(){cool=60;clearInterval(ct);tick();ct=setInterval(()=>{cool--;tick();if(cool<=0)clearInterval(ct);},1000);}
+  function render(){
+    msg("");lk.classList.remove("hide");sw.classList.remove("hide");lk.disabled=false;
+    if(mode==="signup"){
+      $("#aT").textContent="إنشاء حساب جديد";
+      box.innerHTML='<label>اسمك</label><input id="aName" maxlength="20" placeholder="مثال: سعد" autocomplete="nickname">'+EMAIL+
+        L+'مستواك في الألمانية</label><select id="aLevel"><option>A2</option><option selected>B1</option><option>B2</option></select>'+
+        PW("aPass","new-password","كلمة السر (8 أحرف على الأقل، حروف وأرقام)")+'<div class="pwm"><i id="pwB"></i></div>'+
+        PW("aPass2","new-password","أعد كتابة كلمة السر");
+      $("#aPass").oninput=strength;
+      go.textContent="إنشاء الحساب وإرسال الرمز";sw.textContent="لدي حساب؟ تسجيل الدخول";lk.classList.add("hide");
+    }else if(mode==="login"){
+      $("#aT").textContent="تسجيل الدخول";
+      box.innerHTML=EMAIL+PW("aPass","current-password","كلمة السر");
+      go.textContent="دخول";sw.textContent="ليس لدي حساب؟ إنشاء حساب جديد";lk.textContent="نسيت كلمة السر؟";
+    }else if(mode==="forgot"){
+      $("#aT").textContent="استعادة كلمة السر";
+      box.innerHTML='<div class="small" style="line-height:1.8">اكتب إيميلك وسنرسل لك رمزاً من 6 أرقام.</div>'+EMAIL;
+      go.textContent="إرسال الرمز";sw.textContent="رجوع";lk.classList.add("hide");
     }else{
-      if(!ex||!ex.ph||ex.ph!==phash(ex.id,pw)){$("#aMsg").textContent="الاسم أو كلمة السر غير صحيحة.";return;}
-      DB.me=ex.id;
+      const rec=pend.type==="recovery";
+      $("#aT").textContent=rec?"رمز الاستعادة":"تأكيد الإيميل";
+      box.innerHTML='<div class="small" style="line-height:1.8">أرسلنا رمزاً من 6 أرقام إلى <b dir="ltr">'+esc(pend.email)+'</b>. اكتبه هنا (تحقّق أيضاً من البريد المزعج).</div>'+
+        '<input id="aCode" class="otp" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="••••••">'+
+        (rec?PW("aPass","new-password","كلمة السر الجديدة (8 أحرف على الأقل، حروف وأرقام)")+'<div class="pwm"><i id="pwB"></i></div>'+PW("aPass2","new-password","أعد كتابة كلمة السر"):"");
+      if(rec)$("#aPass").oninput=strength;
+      go.textContent=rec?"تغيير كلمة السر والدخول":"تأكيد ودخول";sw.textContent="رجوع";tick();
     }
-    save();location.reload();
+    const f=box.querySelector("input");if(f&&mode!=="code")try{f.focus();}catch(e){}
+  }
+  async function finish(){msg("جارٍ الدخول…",true);await syncUser();location.reload();}
+  const A={
+    async signup(){
+      const name=val("#aName").trim().replace(/\s+/g," "),email=val("#aEmail").trim().toLowerCase(),p=val("#aPass"),p2=val("#aPass2"),lv=val("#aLevel");
+      if(name.length<2)return msg("اكتب اسمك (حرفان على الأقل).");
+      if(!EM.test(email))return msg("اكتب إيميلاً صحيحاً.");
+      if(!pwOk(p))return msg("كلمة السر: 8 أحرف على الأقل وفيها حروف وأرقام.");
+      if(p!==p2)return msg("كلمتا السر غير متطابقتين.");
+      await api("signup",{name:name,email:email,password:p,level:lv});
+      pend={email:email,type:"signup"};mode="code";render();startCool();
+    },
+    async login(){
+      const email=val("#aEmail").trim().toLowerCase(),p=val("#aPass");
+      if(!EM.test(email)||!p)return msg("اكتب الإيميل وكلمة السر.");
+      try{await api("login",{email:email,password:p});}
+      catch(e){
+        if(e&&e.error==="unverified"){pend={email:email,type:"signup"};mode="code";render();startCool();msg(e.msg,true);return;}
+        throw e;
+      }
+      await finish();
+    },
+    async forgot(){
+      const email=val("#aEmail").trim().toLowerCase();
+      if(!EM.test(email))return msg("اكتب إيميلاً صحيحاً.");
+      await api("forgot",{email:email});
+      pend={email:email,type:"recovery"};mode="code";render();startCool();
+    },
+    async code(){
+      const c=val("#aCode").replace(/\D/g,""),rec=pend.type==="recovery",p=val("#aPass"),p2=val("#aPass2");
+      if(c.length!==6)return msg("اكتب الرمز المكوّن من 6 أرقام.");
+      if(rec){if(!pwOk(p))return msg("كلمة السر: 8 أحرف على الأقل وفيها حروف وأرقام.");if(p!==p2)return msg("كلمتا السر غير متطابقتين.");}
+      if(rec)await api("reset",{email:pend.email,code:c,password:p});
+      else await api("verify",{email:pend.email,code:c});
+      await finish();
+    }
   };
+  const run=f=>async()=>{if(busy)return;busy=true;go.disabled=true;try{await f();}catch(e){msg(em(e));}busy=false;go.disabled=false;};
+  go.onclick=run(()=>A[mode]());
+  sw.onclick=()=>{clearInterval(ct);mode=(mode==="login")?"signup":"login";render();};
+  lk.onclick=run(async()=>{
+    if(mode==="login"){mode="forgot";render();return;}
+    if(mode!=="code"||cool>0)return;
+    await api(pend.type==="recovery"?"forgot":"resend",{email:pend.email});msg("أرسلنا رمزاً جديداً.",true);startCool();
+  });
+  box.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();go.click();}});
+  render();if(note)msg(note);
 }
 
 function showEdit(me){
@@ -460,7 +560,7 @@ function showMain(M,me){
   };
 
   $("#edit").onclick=()=>showEdit(me);
-  $("#out").onclick=()=>{DB.me=null;save();location.reload();};
+  $("#out").onclick=async()=>{try{await pushNow();await api("logout");}catch(e){}LOGGED=false;try{localStorage.removeItem("sg_db");}catch(e){}location.reload();};
 
   /* ---- التبويبات ---- */
   let chatStart=()=>{},callRefresh=()=>{};
@@ -654,7 +754,7 @@ function initChat(me){
 }
 
 /* ---- البداية ---- */
-(function(){
+(async function(){
   try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist();}catch(e){}
   const hq=new URLSearchParams((location.hash||"").replace(/^#/,""));
   const g=(hq.get("g")||"").match(/^(\d+),(\d{4}-\d{2}-\d{2})$/),w=hq.get("w"),r=hq.get("r");
@@ -670,6 +770,11 @@ function initChat(me){
     save();try{history.replaceState(null,"",location.pathname+location.search);}catch(e){}
   }
   if(ls("sg_dk")==="1")document.body.classList.add("dk");
+  try{await syncUser();}
+  catch(e){
+    if(e&&e.error==="net"&&DB.me&&DB.members.some(m=>m.id===DB.me)){/* بلا إنترنت: نكمل ببيانات الجهاز */}
+    else{showAuth(e&&e.error==="net"?e.msg:"");return;}
+  }
   const me=DB.members.find(m=>m.id===DB.me);
   if(!me){showAuth();return;}
   try{showMain(sorted(),me);}catch(e){console.error(e);const x=$("#err");x.textContent="حدث خطأ بسيط. أعد تحميل الصفحة، وبياناتك محفوظة على جهازك.";x.classList.remove("hide");}
